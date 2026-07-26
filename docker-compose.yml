@@ -1,0 +1,64 @@
+version: '3.8'
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: rag-postgres
+    restart: always
+    environment:
+      POSTGRES_DB: ragdb
+      POSTGRES_USER: raguser
+      POSTGRES_PASSWORD: ragpass
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U raguser -d ragdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    container_name: arize-phoenix
+    restart: always
+    ports:
+      - "6006:6006"
+      - "4317:4317" # gRPC OTLP port
+
+  backend:
+    build: ./backend
+    container_name: rag-backend
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://raguser:ragpass@db:5432/ragdb
+      - PHOENIX_COLLECTOR_HTML_URL=http://phoenix:6006
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://phoenix:4317
+    volumes:
+      - ./backend:/app
+      - /home/k:/home/k
+
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open-webui
+    restart: always
+    depends_on:
+      - backend
+    ports:
+      - "3001:8080"
+    environment:
+      - OPENAI_API_BASE_URLS=http://backend:8000/v1
+      - OPENAI_API_KEYS=admin
+      - WEBUI_SECRET_KEY=webuisecret
+    volumes:
+      - open-webui:/app/backend/data
+
+volumes:
+  pgdata:
+  open-webui:
